@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head><title>Dashboard</title></head>
+<body>
+<h2>Welcome {{session['user']}}</h2>
+
+<a href="/add">Add Student</a> |
+<a href="/logout">Logout</a>
+
+<h3>Students List</h3>
+
+<table border="1">
+<tr>
+    <th>ID</th>
+    <th>Name</th>
+    <th>Age</th>
+    <th>Course</th>
+</tr>
+
+{% for s in students %}
+<tr>
+    <td>{{s[0]}}</td>
+    <td>{{s[1]}}</td>
+    <td>{{s[2]}}</td>
+    <td>{{s[3]}}</td>
+</tr>
+{% endfor %}
+
+</table>
+
+</body>
+</html>

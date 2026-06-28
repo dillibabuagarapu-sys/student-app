@@ -1,31 +1,41 @@
 from flask import Flask, render_template, request, redirect, session
-import sqlite3
+import psycopg2
+import os
 from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
-app.secret_key = "supersecretkey"
+app.secret_key = "secret123"
 
-conn = sqlite3.connect("students.db", check_same_thread=False)
+# DATABASE CONNECTION
+DATABASE_URL = os.environ.get("DATABASE_URL")
+
+conn = psycopg2.connect(DATABASE_URL)
 cursor = conn.cursor()
 
-# Tables
+# CREATE TABLES
 cursor.execute("""
 CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id SERIAL PRIMARY KEY,
     username TEXT UNIQUE,
     password TEXT
 )
 """)
 
 cursor.execute("""
-CREATE TABLE IF NOT EXISTS Students (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+CREATE TABLE IF NOT EXISTS students (
+    id SERIAL PRIMARY KEY,
     name TEXT,
     age INTEGER,
     course TEXT
 )
 """)
+
 conn.commit()
+
+# HOME
+@app.route("/")
+def home():
+    return redirect("/login")
 
 # REGISTER
 @app.route("/register", methods=["GET", "POST"])
@@ -35,11 +45,14 @@ def register():
         password = generate_password_hash(request.form["password"])
 
         try:
-            cursor.execute("INSERT INTO users (username, password) VALUES (?, ?)", (username, password))
+            cursor.execute(
+                "INSERT INTO users (username, password) VALUES (%s, %s)",
+                (username, password)
+            )
             conn.commit()
             return redirect("/login")
         except:
-            return "User already exists ❌"
+            return "User already exists"
 
     return render_template("register.html")
 
@@ -50,16 +63,48 @@ def login():
         username = request.form["username"]
         password = request.form["password"]
 
-        cursor.execute("SELECT * FROM users WHERE username=?", (username,))
+        cursor.execute("SELECT * FROM users WHERE username=%s", (username,))
         user = cursor.fetchone()
 
         if user and check_password_hash(user[2], password):
             session["user"] = username
-            return redirect("/")
+            return redirect("/dashboard")
         else:
-            return "Invalid Credentials ❌"
+            return "Invalid login"
 
     return render_template("login.html")
+
+# DASHBOARD
+@app.route("/dashboard")
+def dashboard():
+    if "user" not in session:
+        return redirect("/login")
+
+    cursor.execute("SELECT * FROM students")
+    students = cursor.fetchall()
+
+    return render_template("dashboard.html", students=students)
+
+# ADD STUDENT
+@app.route("/add", methods=["GET", "POST"])
+def add_student():
+    if "user" not in session:
+        return redirect("/login")
+
+    if request.method == "POST":
+        name = request.form["name"]
+        age = request.form["age"]
+        course = request.form["course"]
+
+        cursor.execute(
+            "INSERT INTO students (name, age, course) VALUES (%s, %s, %s)",
+            (name, age, course)
+        )
+        conn.commit()
+
+        return redirect("/dashboard")
+
+    return render_template("add_student.html")
 
 # LOGOUT
 @app.route("/logout")
@@ -67,77 +112,6 @@ def logout():
     session.pop("user", None)
     return redirect("/login")
 
-# HOME
-@app.route("/")
-def home():
-    if "user" not in session:
-        return redirect("/login")
-
-    search = request.args.get("search", "")
-    page = int(request.args.get("page", 1))
-    per_page = 5
-    offset = (page - 1) * per_page
-
-    if search:
-        cursor.execute("SELECT COUNT(*) FROM Students WHERE name LIKE ? OR course LIKE ?",
-                       ('%' + search + '%', '%' + search + '%'))
-    else:
-        cursor.execute("SELECT COUNT(*) FROM Students")
-
-    total = cursor.fetchone()[0]
-    total_pages = (total + per_page - 1) // per_page
-
-    if search:
-        cursor.execute("SELECT * FROM Students WHERE name LIKE ? OR course LIKE ? LIMIT ? OFFSET ?",
-                       ('%' + search + '%', '%' + search + '%', per_page, offset))
-    else:
-        cursor.execute("SELECT * FROM Students LIMIT ? OFFSET ?", (per_page, offset))
-
-    students = cursor.fetchall()
-
-    return render_template("index.html", students=students, page=page, total_pages=total_pages, search=search, user=session["user"])
-
-# ADD
-@app.route("/add", methods=["POST"])
-def add_student():
-    if "user" not in session:
-        return redirect("/login")
-
-    cursor.execute("INSERT INTO Students (name, age, course) VALUES (?, ?, ?)",
-                   (request.form["name"], request.form["age"], request.form["course"]))
-    conn.commit()
-    return redirect("/")
-
-# DELETE
-@app.route("/delete/<int:id>")
-def delete_student(id):
-    if "user" not in session:
-        return redirect("/login")
-
-    cursor.execute("DELETE FROM Students WHERE id=?", (id,))
-    conn.commit()
-    return redirect("/")
-
-# EDIT
-@app.route("/edit/<int:id>")
-def edit_student(id):
-    if "user" not in session:
-        return redirect("/login")
-
-    cursor.execute("SELECT * FROM Students WHERE id=?", (id,))
-    student = cursor.fetchone()
-    return render_template("edit.html", student=student)
-
-# UPDATE
-@app.route("/update/<int:id>", methods=["POST"])
-def update_student(id):
-    if "user" not in session:
-        return redirect("/login")
-
-    cursor.execute("UPDATE Students SET name=?, age=?, course=? WHERE id=?",
-                   (request.form["name"], request.form["age"], request.form["course"], id))
-    conn.commit()
-    return redirect("/")
-
+# RUN
 if __name__ == "__main__":
     app.run(debug=True)
